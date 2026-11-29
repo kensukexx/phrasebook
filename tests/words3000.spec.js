@@ -1076,7 +1076,10 @@ test.describe('英単語3000（頻出英単語を頻度順に学ぶ独立ペー�
       });
 
       await page.click('#words3000ListenBtn');
-      await expect(page.locator('#words3000ListenBtn')).toHaveText('▶', { timeout: 10000 });
+      // 3発話ぶん待つ。空いているマシンでも実測7.9〜8.8秒かかるので、10秒では余裕が
+      // 1〜2秒しかなく、全体実行の並列＋他セッションの負荷で超える（2026-11-09と11-29に
+      // 実際に落ちた。どちらも単独では通る）。例文の回数のテストと同じく30秒にしてある。
+      await expect(page.locator('#words3000ListenBtn')).toHaveText('▶', { timeout: 30000 });
 
       const runs = [];
       for (const r of requests) { if (runs.length === 0 || runs[runs.length - 1] !== r) runs.push(r); }
