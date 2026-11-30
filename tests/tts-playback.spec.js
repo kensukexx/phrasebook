@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { mockGoogleTTS } = require('./helpers');
 
 // A real, decodable (silent) WAV so the browser goes through its actual load/decode/play
 // lifecycle instead of erroring on a fake byte buffer - needed to catch a *real* async
@@ -211,6 +212,38 @@ test.describe('TTS playback robustness', () => {
       expect(await page.evaluate(() => window.__deviceCalls[0])).toBe('こんにちは');
       expect(await page.evaluate(() => window.__done)).toBe(true);
     });
+  });
+
+  // Reported on a real iPhone for 英単語3000 ("stops after one word"): auto-play advances only
+  // on speakRaw's onDone, so losing that single callback leaves playback stopped for good with
+  // the button still showing ■. words3000.html got a watchdog for it; index.html's 聞き流し
+  // (playStep) is built the same way, so it gets the same guard. The cause can't be reproduced
+  // on desktop, so this test simulates the symptom instead: drop one callback and require the
+  // loop to keep going - and to never speak the same step twice (which would mean both the
+  // real callback and the watchdog advanced it).
+  test('聞き流しは、読み上げの通知が1回来なくても止まらずに次へ進む', async ({ page }) => {
+    await mockGoogleTTS(page, { seconds: 0.5 });
+    await page.goto('/index.html');
+    await page.waitForSelector('#deck .ticket');
+    await page.evaluate(() => {
+      window.__spoken = [];
+      watchdogMsFor = () => 900; // shorten the deadline so the test doesn't wait 8s per step
+      const original = speakRaw;
+      speakRaw = function (text, speechLang, btn, onDone, langKeyForVoice, rateOverride) {
+        window.__spoken.push(text);
+        const drop = window.__spoken.length === 2; // swallow exactly one callback
+        return original(text, speechLang, btn, drop ? null : onDone, langKeyForVoice, rateOverride);
+      };
+      listenGap = 30;
+    });
+
+    await page.click('#listenBtn');
+    await expect.poll(() => page.evaluate(() => window.__spoken.length), { timeout: 30000 })
+      .toBeGreaterThanOrEqual(5);
+
+    await page.click('#listenBtn');
+    const spoken = await page.evaluate(() => window.__spoken);
+    expect(new Set(spoken).size).toBe(spoken.length);
   });
 
   // The service worker now intercepts and caches translate_tts requests itself (see below), and its

@@ -2111,6 +2111,40 @@ function highlightPlaying(key){
   if(el){ el.classList.add("now-playing"); el.scrollIntoView({behavior:"smooth", block:"center"}); }
 }
 
+// 聞き流し再生は speakRaw の onDone だけで次へ進む。その1回を失うと、再生は止まったまま
+// 戻らない（ボタンは「■」のまま）。iOSでは speakRaw 冒頭の synth.cancel() の直後の
+// speak() が無言で落ちることがあり、onend も onerror も来ない。英単語3000で
+// 「1単語で止まる」と報告された症状がこれで、words3000.html に同じ番人を入れてある。
+// こちらの playStep もまったく同じ作りなので、同じ対策を置く。
+let listenWatchdog = null;
+let listenStepId = 0;
+function clearListenWatchdog(){ if(listenWatchdog){ clearTimeout(listenWatchdog); listenWatchdog = null; } }
+// まだ音が出ている最中に割り込むと、本物の読み上げを切ってしまう。鳴っているかを見る。
+function ttsSeemsAlive(){
+  const a = currentTTSAudio;
+  if(a && !a.paused && !a.ended && a.currentTime > 0) return true;
+  if(synth && (synth.speaking || synth.pending)) return true;
+  return false;
+}
+// 読み上げに掛かりうる時間は文の長さと速さで決まる。短すぎると本物を切るので長めに取る。
+function watchdogMsFor(text, rateVal){
+  return Math.min(30000, Math.max(8000, (String(text).length * 220) / (rateVal || 1)));
+}
+function armListenWatchdog(text, rateVal, onStall){
+  clearListenWatchdog();
+  const mine = ++listenStepId;
+  const tick = ()=>{
+    listenWatchdog = null;
+    if(mine !== listenStepId || !listenState.active) return;
+    // 鳴っている間は待つ。終わったことに早く気づけるよう、再確認は短い間隔で。
+    // 初回だけ長く取るのは、Google TTSの取得が終わって音が出始めるまでの間に
+    // 「鳴っていない」と誤判定して本物を切らないため。
+    if(ttsSeemsAlive()){ listenWatchdog = setTimeout(tick, 1200); return; }
+    onStall();
+  };
+  listenWatchdog = setTimeout(tick, watchdogMsFor(text, rateVal));
+}
+
 function playStep(){
   if(!listenState.active) return;
   if(listenState.index >= listenState.list.length){
@@ -2134,20 +2168,39 @@ function playStep(){
       }
     }, listenGap);
   };
-  const afterMain = ()=>{
-    if(!listenState.active) return;
+  // 本物のコールバックと番人のどちらが先に来ても、進むのは1回だけにする
+  const once = (fn)=>{
+    let moved = false;
+    return ()=>{
+      if(moved) return;
+      moved = true;
+      clearListenWatchdog();
+      if(!listenState.active) return;
+      fn();
+    };
+  };
+  const afterJa = once(goNext);
+  const afterMain = once(()=>{
     if(listenJaMode && pair){
       // 現地語→（短い間）→日本語→（設定した間隔）→次のフレーズ
       setTimeout(()=>{
         if(!listenState.active) return;
-        speakRaw(jaSpeechText(d), "ja-JP", null, goNext);
+        const ja = jaSpeechText(d);
+        speakRaw(ja, "ja-JP", null, afterJa);
+        armListenWatchdog(ja, jaRate, afterJa);
       }, Math.min(listenGap, 350));
     } else {
       goNext();
     }
-  };
-  if(pair){ speak(phrase, currentLang, null, afterMain); }
-  else{ speakRaw(jaSpeechText(d), "ja-JP", null, afterMain); }
+  });
+  if(pair){
+    speak(phrase, currentLang, null, afterMain);
+    armListenWatchdog(phrase, rate, afterMain);
+  } else {
+    const ja = jaSpeechText(d);
+    speakRaw(ja, "ja-JP", null, afterMain);
+    armListenWatchdog(ja, jaRate, afterMain);
+  }
 }
 
 // 聞き流し再生専用の並び替え：カード一覧の表示順（phraseOrder・ピン留め優先）はそのまま保ち、
@@ -2169,6 +2222,7 @@ function startListening(){
 }
 function stopListening(){
   if(!listenState.active) return;
+  clearListenWatchdog();
   listenState.active = false;
   stopAllAudio();
   document.querySelectorAll(".ticket.now-playing").forEach(el=>el.classList.remove("now-playing"));
@@ -2407,6 +2461,10 @@ const CHANGELOG = [
   { id: 35, date: "2026-11-30", title: "英単語3000の自動再生が途中で止まるのを直しました", items: [
     "読み上げが1語目や数語で止まったまま動かなくなることがあったのを直しました。音声の終了がアプリに伝わらなかったとき、そこで連鎖が切れていたためです。",
     "伝わらなかった場合でも、鳴り終わったのを見てから次の語へ自動で進むようにしました。",
+  ]},
+  { id: 36, date: "2026-12-01", title: "聞き流し再生が途中で止まるのを直しました", items: [
+    "フレーズ帳の聞き流しも、英単語3000と同じ理由で止まる作りになっていたのを直しました。前回（英単語3000）と同じ対策を入れてあります。",
+    "音声の終了がアプリに伝わらなかった場合でも、鳴り終わったのを見てから次のフレーズへ自動で進みます。",
   ]},
 ];
 
