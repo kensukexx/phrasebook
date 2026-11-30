@@ -1057,6 +1057,37 @@ test.describe('英単語3000（頻出英単語を頻度順に学ぶ独立ペー�
       await expect(page.locator('#words3000ReadOrderSel')).toHaveValue('en,ja');
     });
 
+    test('auto-play keeps going even when a speech callback never arrives', async ({ page }) => {
+      // 自動再生は speakRaw の onDone だけで次へ進むので、その1回を失うと止まったまま
+      // 戻らない（ボタンは「■」のまま）。iOSでは synth.cancel() 直後の speak() が無言で
+      // 落ちて onend も onerror も来ないことがあり、実機で「1単語で止まる」と報告された。
+      // デスクトップのChromium/WebKitでは原因そのものを再現できないので、コールバックを
+      // 握りつぶして「失われた」状態を作り、番人が先へ進めることを見る。
+      await mockGoogleTTS(page, { seconds: 0.5 });
+      await page.goto('/words3000.html');
+      await page.waitForSelector('.w3k-card');
+      await page.evaluate(() => {
+        window.__spoken = [];
+        watchdogMsFor = () => 900;        // 番人をテスト用に短くする
+        const original = speakRaw;
+        speakRaw = function (text, lang, btn, onDone, rateOverride) {
+          window.__spoken.push(text);
+          const drop = window.__spoken.length === 2;   // 2語目のコールバックだけ失う
+          return original(text, lang, btn, drop ? null : onDone, rateOverride);
+        };
+        listenGap = 30;
+      });
+
+      await page.click('#words3000ListenBtn');
+      await expect.poll(() => page.evaluate(() => window.__spoken.length), { timeout: 30000 })
+        .toBeGreaterThanOrEqual(5);
+      await page.click('#words3000ListenBtn');
+
+      const spoken = await page.evaluate(() => window.__spoken);
+      // 握りつぶした2語目でも止まらず、かつ番人と本物のコールバックが二重に進めていない
+      expect(new Set(spoken).size).toBe(spoken.length);
+    });
+
     test('the "例文も読む" toggle appends the example sentence (English then Japanese) after the word, and persists', async ({ page }) => {
       await mockGoogleTTS(page);
       await page.goto('/words3000.html');

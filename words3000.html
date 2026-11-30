@@ -1277,6 +1277,41 @@ function skipWords3000(delta){
   playWords3000Step();
 }
 
+// 自動再生は speakRaw の onDone だけで次へ進む。その1回を失うと、再生は止まったまま
+// 戻らない（ボタンは「■」のまま）。iOSでは speakRaw 冒頭の synth.cancel() の直後の
+// speak() が無言で落ちることがあり、onend も onerror も来ない——実機で「1単語で止まる」
+// と報告された症状がこれに当たる。デスクトップのChromium・WebKitでは再現しない
+// （TTSを403にしてもネットワークを切っても進み続ける）ので、原因側は直接潰せない。
+// そこで「来なかったら進める」番人を置く。
+let queueWatchdog = null;
+let queueStepId = 0;
+function clearQueueWatchdog(){ if(queueWatchdog){ clearTimeout(queueWatchdog); queueWatchdog = null; } }
+// まだ音が出ている最中に割り込むと、本物の読み上げを切ってしまう。鳴っているかを見る。
+function ttsSeemsAlive(){
+  const a = currentTTSAudio;
+  if(a && !a.paused && !a.ended && a.currentTime > 0) return true;
+  if(synth && (synth.speaking || synth.pending)) return true;
+  return false;
+}
+// 読み上げに掛かりうる時間は文の長さと速さで決まる。短すぎると本物を切るので長めに取る。
+function watchdogMsFor(text, rateVal){
+  return Math.min(30000, Math.max(8000, (String(text).length * 220) / (rateVal || 1)));
+}
+function armQueueWatchdog(text, rateVal, onStall){
+  clearQueueWatchdog();
+  const mine = ++queueStepId;
+  const tick = ()=>{
+    queueWatchdog = null;
+    if(mine !== queueStepId || !words3000ListenState.active) return;
+    // 鳴っている間は待つ。終わったことに早く気づけるよう、再確認は短い間隔で。
+    // 初回だけ長く取るのは、Google TTSの取得が終わって音が出始めるまでの間に
+    // 「鳴っていない」と誤判定して本物を切らないため。
+    if(ttsSeemsAlive()){ queueWatchdog = setTimeout(tick, 1200); return; }
+    onStall();
+  };
+  queueWatchdog = setTimeout(tick, watchdogMsFor(text, rateVal));
+}
+
 function playWords3000Queue(w, queue, i){
   if(!words3000ListenState.active) return;
   if(i >= queue.length){
@@ -1292,11 +1327,19 @@ function playWords3000Queue(w, queue, i){
   }
   const kind = queue[i];
   const isLastInWord = i === queue.length - 1;
-  speakRaw(queueText(w, kind), queueLang(kind), null, ()=>{
+  const text = queueText(w, kind);
+  // 本物のコールバックと番人のどちらが先に来ても、進むのは1回だけにする
+  let moved = false;
+  const next = ()=>{
+    if(moved) return;
+    moved = true;
+    clearQueueWatchdog();
     if(!words3000ListenState.active) return;
     if(isLastInWord || document.hidden){ playWords3000Queue(w, queue, i+1); }
     else { setTimeout(()=> playWords3000Queue(w, queue, i+1), Math.min(listenGap, 350)); }
-  }, rateForKind(kind));
+  };
+  speakRaw(text, queueLang(kind), null, next, rateForKind(kind));
+  armQueueWatchdog(text, rateForKind(kind) || rate, next);
 }
 // --- スリープタイマー ---
 // 寝る前に聞きながら寝落ちても、一定時間で止まるようにする。
@@ -1398,6 +1441,7 @@ function stopWords3000Listening(){
   if(!words3000ListenState.active) return;
   words3000ListenState.active = false;
   words3000PausedState = { list: words3000ListenState.list, index: words3000ListenState.index };
+  clearQueueWatchdog();
   stopAllAudio();
   stopKeepAlive();
   clearSleepTimer();
