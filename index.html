@@ -1428,15 +1428,25 @@ function attachRowDrag(row){
       cleanup();
     }
 
+    // 指の場合、touch-action（pan-y / pan-x）がブラウザ側のスクロールを許しているため、
+    // 指が動いた瞬間にブラウザがジェスチャーを引き取り、pointercancelが飛んでドラッグが
+    // 死んでいた（2026-12-09実機報告「スマホで並び替えができません」。長押しの成否に
+    // 関係なく、1回目のpointermoveの直後に必ずpointercancelが来る）。
+    // 並び替え中だけtouchmoveを非passiveで受けてpreventDefault()し、スクロールに取られないようにする。
+    // （draggingになる前は何もしないので、普通に指で滑らせた時のスクロールはそのまま）
+    function onTouchMove(ev){ if(dragging) ev.preventDefault(); }
+
     function cleanup(){
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
       document.removeEventListener("pointercancel", onCancel);
+      document.removeEventListener("touchmove", onTouchMove);
     }
 
     document.addEventListener("pointermove", onMove, {passive:false});
     document.addEventListener("pointerup", onUp);
     document.addEventListener("pointercancel", onCancel);
+    document.addEventListener("touchmove", onTouchMove, {passive:false});
   });
 }
 
@@ -1531,15 +1541,25 @@ function attachCatDrag(btn, key){
       cleanup();
     }
 
+    // 指の場合、touch-action（pan-y / pan-x）がブラウザ側のスクロールを許しているため、
+    // 指が動いた瞬間にブラウザがジェスチャーを引き取り、pointercancelが飛んでドラッグが
+    // 死んでいた（2026-12-09実機報告「スマホで並び替えができません」。長押しの成否に
+    // 関係なく、1回目のpointermoveの直後に必ずpointercancelが来る）。
+    // 並び替え中だけtouchmoveを非passiveで受けてpreventDefault()し、スクロールに取られないようにする。
+    // （draggingになる前は何もしないので、普通に指で滑らせた時のスクロールはそのまま）
+    function onTouchMove(ev){ if(dragging) ev.preventDefault(); }
+
     function cleanup(){
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
       document.removeEventListener("pointercancel", onCancel);
+      document.removeEventListener("touchmove", onTouchMove);
     }
 
     document.addEventListener("pointermove", onMove, {passive:false});
     document.addEventListener("pointerup", onUp);
     document.addEventListener("pointercancel", onCancel);
+    document.addEventListener("touchmove", onTouchMove, {passive:false});
   });
 }
 
@@ -1983,15 +2003,25 @@ function attachCardDrag(card, d, jaOnly, phrase){
       cleanup();
     }
 
+    // 指の場合、touch-action（pan-y / pan-x）がブラウザ側のスクロールを許しているため、
+    // 指が動いた瞬間にブラウザがジェスチャーを引き取り、pointercancelが飛んでドラッグが
+    // 死んでいた（2026-12-09実機報告「スマホで並び替えができません」。長押しの成否に
+    // 関係なく、1回目のpointermoveの直後に必ずpointercancelが来る）。
+    // 並び替え中だけtouchmoveを非passiveで受けてpreventDefault()し、スクロールに取られないようにする。
+    // （draggingになる前は何もしないので、普通に指で滑らせた時のスクロールはそのまま）
+    function onTouchMove(ev){ if(dragging) ev.preventDefault(); }
+
     function cleanup(){
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
       document.removeEventListener("pointercancel", onCancel);
+      document.removeEventListener("touchmove", onTouchMove);
     }
 
     document.addEventListener("pointermove", onMove, {passive:false});
     document.addEventListener("pointerup", onUp);
     document.addEventListener("pointercancel", onCancel);
+    document.addEventListener("touchmove", onTouchMove, {passive:false});
   });
 }
 
@@ -2490,6 +2520,10 @@ const CHANGELOG = [
   { id: 37, date: "2026-12-08", title: "パソコンで並び替えができなかったのを直しました", items: [
     "マウスで押してそのまま動かしても、言語・カテゴリ・カードの並び替えが始まらなかったのを直しました。押したままじっと待つ必要はもうありません。",
     "スマホ・タブレットは今まで通り、長押ししてからドラッグです（指でそのまま滑らせた場合は今までどおり画面のスクロールになります）。",
+  ]},
+  { id: 38, date: "2026-12-09", title: "スマホで並び替えができなかったのを直しました", items: [
+    "長押ししてから指を動かしても、言語・カテゴリ・カードの並び替えが始まらなかったのを直しました。指が動いた瞬間に、ブラウザが「画面をスクロールしたいのだ」と判断して操作を引き取っていたためです。",
+    "長押しせずに指を滑らせた場合は、今までどおり画面のスクロールになります。",
   ]},
 ];
 

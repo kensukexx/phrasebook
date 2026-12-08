@@ -251,6 +251,28 @@
   指の振る舞いは`PointerEvent`を`pointerType:"touch"`で自分で送る（`tests/reorder-drag.spec.js`の`touchDrag`）。
   指側の回帰テストは**「長押ししてからは並び替わる」と「すぐ滑らせたら並び替わらない」の2本**で持つ。
 
+### ★指でのドラッグは、touch-actionが許すスクロールにpointercancelで殺される（2026-12-09／実機報告）
+
+「スマホで並び替えができません」。イベントの流れがそのまま答えだった：
+```
+pointerdown:touch → pointermove:touch → pointercancel:touch
+```
+`.lang-row`は`touch-action:pan-y`、`.cat`は`pan-x`、`.ticket`は`pan-y`。**指が動いた瞬間に
+ブラウザがジェスチャーを引き取り、pointercancelでドラッグが死ぬ**。長押しの成否は関係ないし、
+`pointermove`で`preventDefault()`しても止まらない（スクロールを止められるのは`touchmove`側だけ）。
+
+- **直し方**：並び替え中だけ`touchmove`を`{passive:false}`で受けて`preventDefault()`する。
+  `dragging`になる前は何もしないので、**普通に指で滑らせた時のスクロールはそのまま残る**。
+  `touch-action:none`を要素に直接書くのは不可（一覧・ページ・カテゴリバーがスクロールできなくなる）。
+- **★指の検証に合成PointerEventを使わないこと。**12-08にマウス側を直した時、タッチのテストを
+  `page.evaluate()`から`new PointerEvent(..., {pointerType:"touch"})`を投げる形で書いたが、
+  **合成イベントはtouch-actionもブラウザのスクロールも通らないので、この不具合を素通しで「合格」にした**。
+  実機で壊れているのにテストは緑、という最悪の形。**必ずCDPの`Input.dispatchTouchEvent`を使う**
+  （`tests/reorder-drag.spec.js`の`touchDrag`）。これは**chromiumのみ**なので、WebKitの`mobile`プロジェクトでは
+  `test.skip`し、describe内で`test.use({hasTouch:true, isMobile:true, viewport:...})`してタッチ端末にする
+  （`devices[...]`をそのまま渡すと`defaultBrowserType`ごと入ってdescribe内では使えない）。
+- **直したら「スクロールを奪っていないか」を必ず測る。**一覧・ページ・カテゴリバーの3本。
+
 ### オフライン対応
 - `sw.js`はアプリ本体（同一オリジンのシェルファイル）のみキャッシュする。**翻訳・音声合成・為替・Gemini・同期などの外部APIは素通しで、Service Workerは関与しない。**
 - 一度はGoogle音声合成（translate_tts）もService Worker側でfetch()して横取り・キャッシュする実装を試したが、実機検証で「fetch()経由のリクエストだとGoogle側が404を返すことがあるが、`<audio src>`からの直接リクエストは安定して成功する」という挙動が判明し撤去した。キャッシュの横取り自体がオンライン時も含め偶発的な再生失敗を招きうる状態だったため、確実性を優先している。**この種のキャッシュを復活させる提案が出たら、この経緯を踏まえて慎重に検討すること。**
